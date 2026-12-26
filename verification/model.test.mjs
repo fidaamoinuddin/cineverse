@@ -1,0 +1,18 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeState,dateISO,availableShow,occupiedSeats,totals,addBooking,cancelBooking,theatres,times,allSeats} from '../src/bookingModel.js';
+const now=new Date(2026,11,26,12), date=dateISO(1,now), movie={id:'film-1',title:'Neon Horizon',upcoming:false};
+const available=allSeats.filter(s=>!occupiedSeats([],movie,theatres[0],date,times[0]).has(s));
+const base={id:'one',title:movie.title,theatre:theatres[0],date,time:times[0],seats:[available[0]],method:'UPI',total:0};
+test('state defaults preserve existing keys',()=>{assert.deepEqual(normalizeState({extra:1}),{extra:1,bookings:[],favorites:[],savedMovies:{}})});
+test('date window and past show',()=>{assert.equal(availableShow(dateISO(0,now),'10:30 AM',now),false);assert.equal(availableShow(dateISO(0,now),'1:45 PM',now),true);assert.equal(availableShow(dateISO(15,now),times[0],now),false);assert.equal(availableShow('2026-12-25',times[0],now),false);assert.equal(availableShow('',times[0],now),false)});
+test('invalid actual date',()=>assert.equal(availableShow('2026-12-32',times[0],now),false));
+test('tier and booking fee',()=>assert.deepEqual(totals(['A1','E1']),{subtotal:470,fee:50,total:520}));
+for(const method of ['UPI','Card','Net Banking'])test(method+' confirmation recomputes totals',()=>{const s=addBooking({}, {...base,method},movie,now);assert.equal(s.bookings[0].total,totals(base.seats).total);assert.equal(s.bookings[0].movieId,movie.id);assert.equal(s.bookings[0].status,'Confirmed')});
+test('same-show seat collision rejected',()=>{const s=addBooking({},base,movie,now);assert.throws(()=>addBooking(s,{...base,id:'two'},movie,now),/already been booked/)});
+test('different show seat independent',()=>{const s=addBooking({},base,movie,now);const other=times.find(t=>t!==base.time&&!occupiedSeats([],movie,theatres[0],date,t).has(base.seats[0])); assert.equal(addBooking(s,{...base,id:'two',time:other},movie,now).bookings.length,2)});
+test('legacy booking blocks by title',()=>assert(occupiedSeats([{...base,status:'Confirmed'}],movie,theatres[0],date,times[0]).has(base.seats[0])));
+test('same title different modern movie id independent',()=>{const s=addBooking({},base,movie,now);assert.equal(addBooking(s,{...base,id:'two'},{...movie,id:'film-2'},now).bookings.length,2)});
+test('cancel records refund and releases seat',()=>{const s=addBooking({},base,movie,now);const c=cancelBooking(s,'one',now);assert.equal(c.bookings[0].refund,s.bookings[0].total);assert.equal(c.bookings[0].refundRef,'CV-RF-one');assert.equal(c.bookings[0].status,'Cancelled');assert.equal(addBooking(c,{...base,id:'two'},movie,now).bookings.length,2);assert.throws(()=>cancelBooking(c,'one',now),/already cancelled/)});
+test('reject bad seats and unsupported movies',()=>{for(const seats of [[],['Z1'],[available[0],available[0]],available.slice(0,9)])assert.throws(()=>addBooking({}, {...base,seats},movie,now));assert.throws(()=>addBooking({},base,{...movie,upcoming:true},now));assert.throws(()=>addBooking({}, {...base,method:'Cash'},movie,now))});
+test('duplicate booking ID rejected',()=>assert.throws(()=>addBooking(addBooking({},base,movie,now),base,movie,now),/already exists/));
